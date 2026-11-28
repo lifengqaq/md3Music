@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -8,8 +7,10 @@ import 'package:md3music/data/models/download_record.dart';
 import 'package:md3music/data/models/song.dart';
 import 'package:md3music/providers/download_provider.dart';
 import 'package:md3music/providers/player_provider.dart' show AudioQuality;
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tempDir;
 
   Song makeOnlineSong({
@@ -33,6 +34,7 @@ void main() {
   }
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     tempDir = await Directory.systemTemp.createTemp('md3_download_test_');
   });
 
@@ -169,7 +171,8 @@ void main() {
       expect(localSong.localPath, done.filePath);
       expect(localSong.id, song.id);
 
-      // Re-loading from disk preserves completed item.
+      // Wait for queued index writes to flush before re-loading from disk.
+      await storage.flushPendingSaves();
       final restored = DownloadProvider(storage: storage, autoInit: false);
       await restored.ensureInitialized();
       expect(restored.completedCount, 1);

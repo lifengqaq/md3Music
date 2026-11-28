@@ -133,6 +133,7 @@ class _DownloadQualitySheetState extends State<_DownloadQualitySheet> {
   }
 
   Future<void> _loadMetadata() async {
+    final provider = context.read<DownloadProvider>();
     try {
       final viperEnabled = await SettingsRepository()
           .getViperTapeQualityEnabled();
@@ -144,7 +145,6 @@ class _DownloadQualitySheetState extends State<_DownloadQualitySheet> {
     if (widget.isBatch || widget.isCloudOnly) return;
     if (mounted) setState(() => _probing = true);
     try {
-      final provider = context.read<DownloadProvider>();
       final probed = await provider.probeSongQualities(widget.primarySong);
       if (mounted) {
         setState(() {

@@ -45,6 +45,7 @@ class SongDownloadStorage {
   final SettingsRepository _settingsRepository;
   final Future<Directory> Function()? _indexDirProvider;
   final Future<Directory> Function()? _downloadDirOverride;
+  Future<void> _saveQueue = Future<void>.value();
 
   static const String _indexFileName = 'song_downloads_v1.json';
   static const Set<String> supportedAudioExtensions = <String>{
@@ -460,8 +461,18 @@ class SongDownloadStorage {
     }
   }
 
-  /// 原子写入任务索引 JSON（先写 `.tmp` 再 rename，避免写入中途崩溃破坏索引）。
-  Future<void> saveTasks(List<SongDownloadItem> tasks) async {
+  /// 原子写入任务索引 JSON（串行排队 + 写 `.tmp` 后 rename，避免并发写入竞态或崩溃破坏索引）。
+  Future<void> saveTasks(List<SongDownloadItem> tasks) {
+    final snapshot = List<SongDownloadItem>.of(tasks);
+    final next = _saveQueue.then((_) => _writeTasksAtomically(snapshot));
+    _saveQueue = next.catchError((_) {});
+    return next;
+  }
+
+  /// 等待所有已排队的索引落盘任务完成（便于测试与关闭前落盘校验）。
+  Future<void> flushPendingSaves() => _saveQueue;
+
+  Future<void> _writeTasksAtomically(List<SongDownloadItem> tasks) async {
     try {
       final file = await _indexFile();
       if (!await file.parent.exists()) {
@@ -470,10 +481,15 @@ class SongDownloadStorage {
       final tmp = File('${file.path}.tmp');
       final payload = jsonEncode(tasks.map((t) => t.toJson()).toList());
       await tmp.writeAsString(payload, flush: true);
-      if (await file.exists()) {
-        await file.delete();
+      try {
+        await tmp.rename(file.path);
+      } on FileSystemException {
+        // Windows 上目标文件已存在时 rename 可能抛异常，先删再重命名。
+        if (await file.exists()) {
+          await file.delete();
+        }
+        await tmp.rename(file.path);
       }
-      await tmp.rename(file.path);
     } catch (e) {
       debugPrint('[SongDownloadStorage] 保存下载索引失败: $e');
     }
