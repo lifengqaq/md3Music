@@ -34,6 +34,7 @@ import '../../widgets/m3e_sort_sheet.dart';
 import '../../widgets/playlist_comments_view.dart';
 import '../../widgets/playlist_cover_hero.dart';
 import '../../widgets/keyboard_expand_sheet.dart';
+import '../download/download_quality_sheet.dart';
 import '../player/secondary_mini_player.dart';
 import 'playlist_songs_loader.dart';
 import '../../services/kugou_api/playlist_track_order.dart';
@@ -2201,6 +2202,24 @@ class _PlaylistPageState extends State<PlaylistPage> {
                 icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
                 onPressed: _toggleSelectAll,
                 tooltip: allSelected ? '取消全选' : '全选',
+              ),
+              IconButton(
+                icon: const Icon(Icons.download_outlined),
+                tooltip: '批量下载',
+                onPressed: selectedCount > 0
+                    ? () async {
+                        final selectedSongs = _songs
+                            .where((s) => _selectedSongIds.contains(s.id))
+                            .toList(growable: false);
+                        final started = await showBatchDownloadQualitySheet(
+                          context,
+                          selectedSongs,
+                        );
+                        if (started && mounted) {
+                          _exitMultiSelectMode();
+                        }
+                      }
+                    : null,
               ),
               // 可选扩展：宿主注入的额外操作按钮（默认无）
               ...?PlaylistPage.extraMultiSelectActions?.call(

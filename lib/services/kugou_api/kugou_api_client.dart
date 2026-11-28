@@ -1429,6 +1429,7 @@ class KugouApiClient {
               bitRate: result.bitRate,
               quality: q,
               isTrial: false,
+              extName: result.extName,
             );
           }
           if (best == null ||
@@ -1447,6 +1448,7 @@ class KugouApiClient {
           bitRate: best.bitRate,
           quality: best.quality,
           isTrial: false,
+          extName: best.extName,
         );
       }
 

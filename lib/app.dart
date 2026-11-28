@@ -112,8 +112,10 @@ import 'modules/audiobook/audiobook_page.dart';
 import 'modules/recognition/song_recognition_page.dart';
 import 'modules/scene/scene_page.dart';
 import 'modules/channel/channel_page.dart';
+import 'modules/download/download_manager_page.dart';
 import 'modules/sheet/sheet_square_page.dart';
 import 'providers/dlna_provider.dart';
+import 'providers/download_provider.dart';
 import 'providers/favorites_provider.dart';
 import 'providers/blacklist_provider.dart';
 import 'providers/cloud_upload_provider.dart';
@@ -288,6 +290,8 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => RemoteStorageProvider()),
         // 云盘上传队列：应用级常驻，页面退出不中断上传
         ChangeNotifierProvider(create: (_) => CloudUploadProvider()),
+        // 歌曲下载队列：应用级常驻，支持播放取流多音质下载与离线管理
+        ChangeNotifierProvider(create: (_) => DownloadProvider()),
         ChangeNotifierProvider(create: (_) => KugouProvider()),
         // 内容黑名单（歌曲「不感兴趣」/ 歌手「屏蔽」）：登录态/账号变化时清空缓存，
         // 防止跨账号串状态；黑名单接口按 token/userid 作用域，缓存不能跨会话复用。
@@ -1062,6 +1066,7 @@ class _AppViewState extends State<_AppView> {
         // 以便 push FullPlayer 时主页面向上淡出（仅 FullPlayer 生效）
         '/search': (_) => const SearchPage(),
         '/library': (_) => const LibraryPage(),
+        '/downloads': (_) => const DownloadManagerPage(),
         '/settings': (_) => const SettingsPage(),
         // 发现页右上角头像点击跳转入口（push 独立路由，与底部 tab 中的实例并存无冲突）
         '/user': (_) => const UserCenterPage(),
@@ -1530,6 +1535,9 @@ class _MainLayoutState extends State<_MainLayout>
       case 'listen_together':
         page = const ListenTogetherPage();
         break;
+      case 'downloads':
+        page = const DownloadManagerPage();
+        break;
       case 'settings':
         page = const SettingsPage();
         break;
@@ -1692,6 +1700,15 @@ class _MainLayoutState extends State<_MainLayout>
           ),
           label: tab.label,
         );
+      case 'downloads':
+        return NavigationDestination(
+          icon: _AnimatedTabIcon(
+            selected: isSelected,
+            outlinedIcon: Icons.download_for_offline_outlined,
+            filledIcon: Icons.download_for_offline,
+          ),
+          label: tab.label,
+        );
       case 'settings':
         return NavigationDestination(
           icon: _AnimatedTabIcon(
@@ -1822,6 +1839,12 @@ class _MainLayoutState extends State<_MainLayout>
         return NavigationRailDestination(
           icon: const Icon(Icons.groups_outlined),
           selectedIcon: const Icon(Icons.groups),
+          label: label,
+        );
+      case 'downloads':
+        return NavigationRailDestination(
+          icon: const Icon(Icons.download_for_offline_outlined),
+          selectedIcon: const Icon(Icons.download_for_offline),
           label: label,
         );
       case 'settings':
@@ -1956,6 +1979,13 @@ class _MainLayoutState extends State<_MainLayout>
         return NavigationDrawerDestination(
           icon: const Icon(Icons.groups_outlined),
           selectedIcon: const Icon(Icons.groups),
+          // 公开版偏好：侧栏（NavigationRail）也不显示文字，仅图标
+          label: const Text(''),
+        );
+      case 'downloads':
+        return NavigationDrawerDestination(
+          icon: const Icon(Icons.download_for_offline_outlined),
+          selectedIcon: const Icon(Icons.download_for_offline),
           // 公开版偏好：侧栏（NavigationRail）也不显示文字，仅图标
           label: const Text(''),
         );
@@ -2661,6 +2691,9 @@ class _MainLayoutState extends State<_MainLayout>
         break;
       case 'listen_together':
         page = const ListenTogetherPage();
+        break;
+      case 'downloads':
+        page = const DownloadManagerPage();
         break;
       case 'settings':
         page = const SettingsPage();

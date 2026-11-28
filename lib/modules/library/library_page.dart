@@ -17,6 +17,7 @@ import '../../core/utils/tab_snap_physics.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/local_favorites_provider.dart';
 import '../../widgets/tv_folder_picker_sheet.dart';
+import '../download/download_manager_page.dart';
 import '../player/full_player_route.dart';
 import 'albums_page.dart';
 import 'artists_page.dart';
@@ -167,14 +168,21 @@ class _LibraryPageState extends State<LibraryPage>
           '本地音乐',
           style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
         ),
-        actions: isLandscape && !hasMusic && !isScanning
-            ? [
-                Padding(
-                  padding: EdgeInsets.only(right: sideGutter + AppSpacing.lg),
-                  child: _buildScanToolbarAction(colorScheme),
-                ),
-              ]
-            : null,
+        actions: [
+          Padding(
+            padding: EdgeInsets.only(
+              right: isLandscape && !hasMusic && !isScanning
+                  ? AppSpacing.xs
+                  : sideGutter + AppSpacing.sm,
+            ),
+            child: const DownloadManagerActionButton(),
+          ),
+          if (isLandscape && !hasMusic && !isScanning)
+            Padding(
+              padding: EdgeInsets.only(right: sideGutter + AppSpacing.lg),
+              child: _buildScanToolbarAction(colorScheme),
+            ),
+        ],
         bottom: hasMusic || isScanning
             ? PreferredSize(
                 preferredSize: Size.fromHeight(

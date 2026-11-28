@@ -46,6 +46,8 @@ IconData homeTabIcon(String tabId) {
       return Icons.swipe;
     case 'listen_together':
       return Icons.groups;
+    case 'downloads':
+      return Icons.download_for_offline;
     case 'settings':
       return Icons.settings;
     case 'user':

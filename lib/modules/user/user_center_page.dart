@@ -14,10 +14,12 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
 import '../../data/models/kugou_account.dart';
+import '../../providers/download_provider.dart';
 import '../../providers/favorites_provider.dart';
 import '../../providers/kugou_provider.dart';
 import '../../services/kugou_api/kugou_models.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
+import '../download/download_manager_page.dart';
 import '../login/login_page.dart';
 import 'kugou_account_expired_dialog.dart';
 import '../settings/settings_page.dart';
@@ -243,6 +245,15 @@ class _UserCenterPageState extends State<UserCenterPage> {
                 context,
                 rootNavigator: true,
               ).push(MaterialPageRoute(builder: (_) => const LoginPage())),
+            ),
+            const Gap(AppSpacing.md),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.download_for_offline_outlined),
+              label: const Text('下载管理'),
+              onPressed: () => AdaptiveNav.openDetail(
+                context,
+                (_) => const DownloadManagerPage(),
+              ),
             ),
           ],
         ),
@@ -1272,32 +1283,51 @@ class _UserCenterPageState extends State<UserCenterPage> {
   }
 
   Widget _buildActionGrid(ColorScheme cs) {
+    final downloads = Provider.of<DownloadProvider?>(context);
+    final activeDownloads = downloads?.activeCount ?? 0;
+    final items = <Widget>[
+      _actionItem(cs, Icons.history, '历史', () {
+        AdaptiveNav.openDetail(context, (_) => const PlayHistoryPage());
+      }),
+      _actionItem(cs, Icons.bar_chart, '排行', () {
+        AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
+      }),
+      _actionItem(cs, Icons.auto_awesome, '年度总结', () {
+        AdaptiveNav.openDetail(
+          context,
+          (_) => const ListenWrappedPage(),
+        );
+      }),
+      _actionItem(cs, Icons.cloud, '云盘', () {
+        AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());
+      }),
+      _actionItem(
+        cs,
+        activeDownloads > 0
+            ? Icons.downloading_outlined
+            : Icons.download_for_offline_outlined,
+        '下载',
+        () {
+          AdaptiveNav.openDetail(
+            context,
+            (_) => DownloadManagerPage(initialTab: activeDownloads > 0 ? 1 : 0),
+          );
+        },
+        badgeCount: activeDownloads,
+      ),
+      _actionItem(cs, Icons.shopping_bag_outlined, '已购', () {
+        AdaptiveNav.openDetail(context, (_) => const PurchasedPage());
+      }),
+      // 可选扩展：宿主注入的额外操作项（默认无）
+      ...?UserCenterPage.extraActionItemsBuilder?.call(context, cs),
+    ];
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _actionItem(cs, Icons.history, '历史', () {
-              AdaptiveNav.openDetail(context, (_) => const PlayHistoryPage());
-            }),
-            _actionItem(cs, Icons.bar_chart, '排行', () {
-              AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
-            }),
-            _actionItem(cs, Icons.auto_awesome, '年度总结', () {
-              AdaptiveNav.openDetail(
-                context,
-                (_) => const ListenWrappedPage(),
-              );
-            }),
-            _actionItem(cs, Icons.cloud, '云盘', () {
-              AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());
-            }),
-            _actionItem(cs, Icons.shopping_bag_outlined, '已购', () {
-              AdaptiveNav.openDetail(context, (_) => const PurchasedPage());
-            }),
-            // 可选扩展：宿主注入的额外操作项（默认无）
-            ...?UserCenterPage.extraActionItemsBuilder?.call(context, cs),
+            for (final item in items) Flexible(child: item),
           ],
         ),
       ),
@@ -1308,24 +1338,45 @@ class _UserCenterPageState extends State<UserCenterPage> {
     ColorScheme cs,
     IconData icon,
     String label,
-    VoidCallback onTap,
-  ) {
+    VoidCallback onTap, {
+    int badgeCount = 0,
+  }) {
     // 图标 + 文字：触摸与 TV 共用同一份视觉。
+    final circle = Container(
+      width: 48,
+      height: 48,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: cs.surfaceContainerHighest,
+      ),
+      child: Icon(
+        icon,
+        color: badgeCount > 0 ? cs.primary : cs.onSurfaceVariant,
+      ),
+    );
     final visual = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: cs.surfaceContainerHighest,
-          ),
-          child: Icon(icon, color: cs.onSurfaceVariant),
-        ),
+        badgeCount > 0
+            ? Badge(
+                backgroundColor: cs.primary,
+                label: Text(
+                  badgeCount > 99 ? '99+' : '$badgeCount',
+                  style: TextStyle(
+                    color: cs.onPrimary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                child: circle,
+              )
+            : circle,
         const SizedBox(height: 6),
         Text(
           label,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
           style: Theme.of(
             context,
           ).textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant),

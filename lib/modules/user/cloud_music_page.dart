@@ -26,6 +26,7 @@ import '../../services/kugou_api/cloud_song_mapper.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../widgets/md3_pull_to_refresh.dart';
 import '../../widgets/song_list_item.dart';
+import '../download/download_quality_sheet.dart';
 import '../player/secondary_mini_player.dart';
 import 'cloud_capacity_card.dart';
 import 'cloud_upload_queue_sheet.dart';
@@ -804,6 +805,14 @@ class _CloudMusicPageState extends State<CloudMusicPage> {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('下载歌曲'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                showDownloadQualitySheet(context, song);
+              },
+            ),
+            ListTile(
               leading: Icon(Icons.delete_outline, color: colorScheme.error),
               title: Text(
                 '删除',
@@ -820,31 +829,56 @@ class _CloudMusicPageState extends State<CloudMusicPage> {
     );
   }
 
-  /// 多选模式底部操作栏：删除所选。
+  /// 多选模式底部操作栏：批量下载 / 删除所选。
   Widget _buildSelectActionBar() {
     final colorScheme = Theme.of(context).colorScheme;
+    final hasSelection = _selectedIndices.isNotEmpty;
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.xs, AppSpacing.lg, AppSpacing.sm),
-        child: SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: colorScheme.error,
-              foregroundColor: colorScheme.onError,
+        child: Row(
+          children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: !hasSelection
+                    ? null
+                    : () async {
+                        final songs = _selectedIndices
+                            .map((i) => _filteredSongs[i])
+                            .toList(growable: false);
+                        final started = await showBatchDownloadQualitySheet(
+                          context,
+                          songs,
+                        );
+                        if (started && mounted) {
+                          _exitSelectMode();
+                        }
+                      },
+                icon: const Icon(Icons.download_outlined),
+                label: Text('下载 (${_selectedIndices.length})'),
+              ),
             ),
-            onPressed: _selectedIndices.isEmpty
-                ? null
-                : () {
-                    final songs = _selectedIndices
-                        .map((i) => _filteredSongs[i])
-                        .toList();
-                    _confirmDelete(songs);
-                  },
-            icon: const Icon(Icons.delete_outline),
-            label: Text('删除所选 ${_selectedIndices.length} 首'),
-          ),
+            const Gap(AppSpacing.sm),
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: colorScheme.error,
+                  foregroundColor: colorScheme.onError,
+                ),
+                onPressed: !hasSelection
+                    ? null
+                    : () {
+                        final songs = _selectedIndices
+                            .map((i) => _filteredSongs[i])
+                            .toList();
+                        _confirmDelete(songs);
+                      },
+                icon: const Icon(Icons.delete_outline),
+                label: Text('删除 (${_selectedIndices.length})'),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -161,6 +161,7 @@ class Sidebar extends StatelessWidget {
           {'name': '我最喜爱', 'path': '/favorites', 'icon': Icons.favorite},
           {'name': '私人 FM', 'path': '/personal_fm', 'icon': Icons.radio},
           {'name': '我的云盘', 'path': '/cloud', 'icon': Icons.cloud},
+          {'name': '下载管理', 'path': '/downloads', 'icon': Icons.download_outlined},
           {'name': '播放历史', 'path': '/history', 'icon': Icons.history},
         ],
       },
@@ -206,6 +207,8 @@ class Sidebar extends StatelessWidget {
                         builder: (_) => const FavoritesPage(),
                       ),
                     );
+                  } else if (item['path'] == '/downloads') {
+                    Navigator.pushNamed(context, '/downloads');
                   }
                 }
 

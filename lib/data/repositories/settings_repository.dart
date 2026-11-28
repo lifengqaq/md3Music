@@ -2616,4 +2616,24 @@ class SettingsRepository {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyMcpRequireConfirm, v);
   }
+
+  // ===== 歌曲下载目录 =====
+  static const String _keyDownloadDirectory = 'settings_download_directory';
+
+  /// 获取用户自定义的歌曲下载目录；未设置返回 `null`（使用平台默认目录）。
+  Future<String?> getDownloadDirectory() async {
+    final prefs = await SharedPreferences.getInstance();
+    final value = prefs.getString(_keyDownloadDirectory);
+    return (value != null && value.trim().isNotEmpty) ? value.trim() : null;
+  }
+
+  /// 保存或清除自定义歌曲下载目录（传入 `null` 或空串恢复默认目录）。
+  Future<void> setDownloadDirectory(String? path) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (path == null || path.trim().isEmpty) {
+      await prefs.remove(_keyDownloadDirectory);
+    } else {
+      await prefs.setString(_keyDownloadDirectory, path.trim());
+    }
+  }
 }

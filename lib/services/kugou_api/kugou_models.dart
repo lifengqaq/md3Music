@@ -849,6 +849,8 @@ class KugouPlayUrl {
   final int bitRate;
   final String quality;
   final bool isTrial;
+  /// 音频容器扩展名（上游 `extName` / `extname`，如 `mp3` / `flac` / `m4a`），缺失为 null。
+  final String? extName;
   /// 音量均衡（响度归一）：集总响度（LUFS），无则 null。
   final double? volumeLufs;
   /// 真峰值（dBTP/dBFS），无则 null。
@@ -862,6 +864,7 @@ class KugouPlayUrl {
     this.bitRate = 0,
     required this.quality,
     this.isTrial = false,
+    this.extName,
     this.volumeLufs,
     this.volumePeakDb,
     this.volumeGainDb,
@@ -892,6 +895,7 @@ class KugouPlayUrl {
     );
     final isTrial = (failProcess is List && failProcess.contains('buy')) ||
         (fileSize > 0 && fileSize < 200 * 1024);
+    final rawExt = (source['extName'] ?? source['extname'])?.toString().trim();
     return KugouPlayUrl(
       url: url,
       fileSize: fileSize,
@@ -904,6 +908,9 @@ class KugouPlayUrl {
       ),
       quality: _str(json['quality'] ?? '128'),
       isTrial: isTrial,
+      extName: (rawExt != null && rawExt.isNotEmpty)
+          ? rawExt.toLowerCase()
+          : null,
       volumeLufs: _optDouble(source['volume'] ?? source['volume_lufs']),
       volumePeakDb: _optDouble(source['volume_peak'] ?? source['volumePeak']),
       volumeGainDb: _optDouble(source['volume_gain'] ?? source['volumeGain']),

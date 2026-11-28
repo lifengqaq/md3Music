@@ -18,6 +18,7 @@ import '../data/repositories/settings_repository.dart';
 import '../data/repositories/song_match_repository.dart';
 import '../modules/album/album_detail_page.dart';
 import '../modules/artist/artist_detail_page.dart';
+import '../modules/download/download_quality_sheet.dart';
 import '../modules/library/song_match_sheet.dart';
 import '../modules/player/comments_view.dart';
 import '../modules/player/song_accompany_sheet.dart';
@@ -27,6 +28,7 @@ import '../modules/player/full_player_route.dart'
     show activePlayerRoute, openFullPlayer;
 import '../modules/player/mv_player_page.dart';
 import '../modules/player/player_cover_morph.dart' show PlayerCoverMorphBus;
+import '../providers/download_provider.dart';
 import '../providers/favorites_provider.dart';
 import '../providers/blacklist_provider.dart';
 import '../providers/kugou_provider.dart';
@@ -370,29 +372,28 @@ class SongListItem extends StatelessWidget {
                   showAddToPlaylistDialog(context, song);
                 },
               ),
-            // 内容黑名单（在线歌曲）：「不感兴趣 / 取消不感兴趣」。黑名单内容
-            // 不会出现在猜你喜欢、每日推荐等推荐场景中（由酷狗服务端排除）。
-            // 状态来自 BlacklistProvider，未拉满时按未加入处理并先全量拉取，
-            // 重复标记交由「先查后加」拦截（与 EchoMusic 一致）。
             if (song.isOnline)
-              Consumer<BlacklistProvider>(
-                builder: (ctx2, blacklist, _) {
-                  final present =
-                      blacklist.statusFor('song', song.id.toLowerCase()) ==
-                          BlacklistStatus.present;
+              Builder(
+                builder: (ctx2) {
+                  final downloads = Provider.of<DownloadProvider?>(ctx2);
+                  final active = downloads?.activeTaskForSong(song.id) != null;
+                  final downloaded =
+                      downloads?.isSongDownloaded(song.id) ?? false;
                   return MenuActionCell(
-                    icon: present
-                        ? Icons.thumb_up_off_alt
-                        : Icons.thumb_down_off_alt,
-                    label: present ? '取消不感兴趣' : '不感兴趣',
-                    active: present,
+                    icon: active
+                        ? Icons.downloading_outlined
+                        : downloaded
+                        ? Icons.download_done_rounded
+                        : Icons.download_outlined,
+                    label: active
+                        ? '下载中'
+                        : downloaded
+                        ? '已下载'
+                        : '下载',
+                    active: active || downloaded,
                     onTap: () {
                       Navigator.pop(ctx);
-                      if (present) {
-                        _unmarkSongBlacklist(context);
-                      } else {
-                        _markSongBlacklist(context);
-                      }
+                      showDownloadQualitySheet(context, song);
                     },
                   );
                 },
@@ -447,7 +448,7 @@ class SongListItem extends StatelessWidget {
                 },
               ),
           ],
-          // 跳转组：查看歌手 / 查看专辑（多歌手处理同播放页口径，见 _viewArtist）
+          // 跳转与推荐反馈组：查看歌手 / 查看专辑 / 不感兴趣（多歌手处理同播放页口径）
           <Widget>[
             MenuActionCell(
               icon: Icons.person_outline,
@@ -467,6 +468,31 @@ class SongListItem extends StatelessWidget {
                 _viewAlbum(context);
               },
             ),
+            // 内容黑名单（在线歌曲）：「不感兴趣 / 取消不感兴趣」。黑名单内容
+            // 不会出现在猜你喜欢、每日推荐等推荐场景中（由酷狗服务端排除）。
+            if (song.isOnline)
+              Consumer<BlacklistProvider>(
+                builder: (ctx2, blacklist, _) {
+                  final present =
+                      blacklist.statusFor('song', song.id.toLowerCase()) ==
+                          BlacklistStatus.present;
+                  return MenuActionCell(
+                    icon: present
+                        ? Icons.thumb_up_off_alt
+                        : Icons.thumb_down_off_alt,
+                    label: present ? '取消不感兴趣' : '不感兴趣',
+                    active: present,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      if (present) {
+                        _unmarkSongBlacklist(context);
+                      } else {
+                        _markSongBlacklist(context);
+                      }
+                    },
+                  );
+                },
+              ),
           ],
           <Widget>[
             // 复制歌名与歌手：仅手机与桌面端展示（TV 端无剪贴板粘贴场景）

@@ -55,6 +55,7 @@ import '../../services/depth_cover_service.dart';
 import '../album/album_detail_page.dart';
 import '../artist/artist_detail_page.dart';
 import '../coverflow/coverflow_page.dart';
+import '../download/download_quality_sheet.dart';
 import '../library/song_match_sheet.dart';
 import '../listen_together/widgets/listen_together_trailing.dart';
 import '../settings/equalizer_settings_page.dart';
@@ -69,6 +70,7 @@ import 'speed_picker_sheet.dart';
 import 'song_info_page.dart';
 import 'am_artist_photo_cover.dart';
 import 'am_transport_controls.dart';
+import '../../providers/download_provider.dart';
 import '../../providers/favorites_provider.dart';
 import '../../data/repositories/song_match_repository.dart';
 import '../../providers/song_match_provider.dart';
@@ -5649,6 +5651,37 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                     onTap: () {
                       Navigator.pop(sheetContext);
                       showAddToPlaylistDialog(rootContext, song);
+                    },
+                  ),
+                if (song.isOnline)
+                  Builder(
+                    builder: (tileCtx) {
+                      final downloads = Provider.of<DownloadProvider?>(tileCtx);
+                      final activeTask = downloads?.activeTaskForSong(song.id);
+                      final doneCount =
+                          downloads?.completedTasksForSong(song.id).length ?? 0;
+                      return ListTile(
+                        leading: Icon(
+                          activeTask != null
+                              ? Icons.downloading_outlined
+                              : doneCount > 0
+                              ? Icons.download_done_rounded
+                              : Icons.download_outlined,
+                          color: (activeTask != null || doneCount > 0)
+                              ? colorScheme.primary
+                              : null,
+                        ),
+                        title: const Text('下载歌曲'),
+                        subtitle: activeTask != null
+                            ? Text('正在下载（${activeTask.qualityLabel}）')
+                            : doneCount > 0
+                            ? Text('已下载 $doneCount 个音质，点击可选择其他音质')
+                            : const Text('选择音质并通过播放取流下载未加密音频'),
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          showDownloadQualitySheet(rootContext, song);
+                        },
+                      );
                     },
                   ),
                 // 歌曲信息：安卓手机入口已移进「播放与输出」面板输出页的
