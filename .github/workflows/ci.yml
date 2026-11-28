@@ -215,26 +215,38 @@ jobs:
           apk_dir="build/app/outputs/flutter-apk"
           ls -lh "$apk_dir"/
           aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+
+          assert_eq() {
+            if [ "$1" != "$2" ]; then
+              echo "::error::$3 不匹配：期望 [$2]，实际 [$1]"
+              exit 1
+            else
+              echo "  ✓ $3 = $1"
+            fi
+          }
+
           # 期望 4 包（lite / apple-music / tv-64 / tv-32）
-          expect_count=4
-          test "$(find "$apk_dir" -maxdepth 1 -name '*.apk' | wc -l)" -eq "$expect_count"
-          # 期望的 ABI 与引擎组合：
-          #   lite / apple-music / tv-arm64 → arm64-v8a
-          #   tv-arm32 → armeabi-v7a
-          # 引擎：
-          #   lite + tv（全部）→ Skia（EnableImpeller=false）
-          #   apple-music → Impeller（EnableImpeller=true）
+          apk_count=$(find "$apk_dir" -maxdepth 1 -name '*.apk' | wc -l | tr -d ' ')
+          assert_eq "$apk_count" "4" "APK 数量"
+
           apk_id() { "$aapt2" dump badging "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
           native_code() { "$aapt2" dump badging "$1" | sed -n "s/^native-code: //p"; }
           impeller_val() {
             "$aapt2" dump xmltree "$1" --file AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
-            # aapt2 对 EnableImpeller 行的下一行 android:value 输出形如：
-            #   (type 1)0xffffffff (true)  → Impeller 启用
-            #   (type 1)0x0 (false)         → Skia（关闭 Impeller）
-            local line
-            line=$(sed -n "/io.flutter.embedding.android.EnableImpeller/,+1p" "$RUNNER_TEMP/manifest.txt" | tail -1)
-            if echo "$line" | grep -q '0xffffffff'; then echo "true"
-            else echo "false"; fi
+            local block raw
+            block=$(sed -n '/io\.flutter\.embedding\.android\.EnableImpeller/,/^ *E: /p' \
+                    "$RUNNER_TEMP/manifest.txt" | grep -m1 'android:value' || true)
+            raw=$(printf '%s\n' "$block" | sed -n 's/.*android:value(0x[0-9a-fA-F]*)//p')
+            raw=${raw//\"/}
+            case "$raw" in
+              *=true*|*0xffffffff*) echo "true" ;;
+              *=false*|*0x12\)0x0*|*=0x0) echo "false" ;;
+              *)
+                echo "  (impeller_val: 无法识别的 EnableImpeller 值: [$raw])" >&2
+                sed -n '/io\.flutter\.embedding\.android\.EnableImpeller/,+2p' \
+                  "$RUNNER_TEMP/manifest.txt" >&2 || true
+                echo "unknown" ;;
+            esac
           }
           # 产物已在上一步改为 ASCII 发布名（规则与本文件 Rename 步骤同步）
           lite_apk="$apk_dir/MD3Music-${VER}-standard-arm64-v8a.apk"
@@ -267,34 +279,30 @@ jobs:
           no_infer_assets "$tv32_apk"
 
           # 包名校验
-          test "$(apk_id "$lite_apk")" = "com.md3music.md3music"
-          test "$(apk_id "$am_apk")" = "com.apple.android.music"
-          test "$(apk_id "$tv64_apk")" = "com.md3music.md3music.tv"
-          test "$(apk_id "$tv32_apk")" = "com.md3music.md3music.tv"
+          assert_eq "$(apk_id "$lite_apk")" "com.md3music.md3music" "lite 包名"
+          assert_eq "$(apk_id "$am_apk")" "com.apple.android.music" "apple-music 包名"
+          assert_eq "$(apk_id "$tv64_apk")" "com.md3music.md3music.tv" "tv-arm64 包名"
+          assert_eq "$(apk_id "$tv32_apk")" "com.md3music.md3music.tv" "tv-arm32 包名"
 
           # ABI 校验：arm64 包只含 arm64-v8a，arm32 包只含 armeabi-v7a
-          test "$(native_code "$lite_apk")" = "'arm64-v8a'"
-          test "$(native_code "$am_apk")" = "'arm64-v8a'"
-          test "$(native_code "$tv64_apk")" = "'arm64-v8a'"
-          test "$(native_code "$tv32_apk")" = "'armeabi-v7a'"
+          assert_eq "$(native_code "$lite_apk")" "'arm64-v8a'" "lite ABI"
+          assert_eq "$(native_code "$am_apk")" "'arm64-v8a'" "apple-music ABI"
+          assert_eq "$(native_code "$tv64_apk")" "'arm64-v8a'" "tv-arm64 ABI"
+          assert_eq "$(native_code "$tv32_apk")" "'armeabi-v7a'" "tv-arm32 ABI"
 
           # 引擎校验：lite/tv 全部 Skia（false），apple-music Impeller（true）
-          test "$(impeller_val "$lite_apk")" = "false"
-          test "$(impeller_val "$am_apk")" = "true"
-          test "$(impeller_val "$tv64_apk")" = "false"
-          test "$(impeller_val "$tv32_apk")" = "false"
+          assert_eq "$(impeller_val "$lite_apk")" "false" "lite EnableImpeller"
+          assert_eq "$(impeller_val "$am_apk")" "true" "apple-music EnableImpeller"
+          assert_eq "$(impeller_val "$tv64_apk")" "false" "tv-arm64 EnableImpeller"
+          assert_eq "$(impeller_val "$tv32_apk")" "false" "tv-arm32 EnableImpeller"
           echo "引擎校验通过：lite/tv=Skia, apple-music=Impeller"
 
           # TV 包专项校验（与本地 android.ps1 产物自检同口径）
-          # 开启 --obfuscate 后 libapp.so 内无明文 Dart 符号，正/反向符号校验
-          # 改查 --split-debug-info 产出的符号表（JSON，保留原始函数/类名，
-          # 与 APK 一一对应：std-arm64/am-arm64/tv-* 目录即各次构建的产物）。
           check_tv() {
             local f="$1" symbols="$2"
             if unzip -l "$f" | grep -E 'libusb_audio_driver' > /dev/null; then
               echo "::error::TV 包混入 USB 独占驱动: $f"; exit 1
             fi
-            # 符号表内检索 Dart AOT 符号（等价于旧 libapp.so 明文检索）
             if grep -aq DpadFocusable "$symbols"; then
               echo "  TV dpad 焦点符号: OK ($f)"
             else
@@ -325,87 +333,68 @@ jobs:
             fi
           fi
 
-      # 上传构建产物（每个 APK 单独一个 artifact，方便下载）
+      # 上传构建产物：使用 if: always() 确保即使后续某项校验失败，已编出的 APK 仍会保留在 Artifacts 中
       - name: Upload standard APK (arm64-v8a, Skia)
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: MD3音乐-标准版-64位
-          path: build/app/outputs/flutter-apk/MD3Music-${{ env.VER }}-standard-arm64-v8a.apk
-          if-no-files-found: error
+          path: |
+            build/app/outputs/flutter-apk/MD3Music-*-standard-arm64-v8a.apk
+            build/app/outputs/flutter-apk/app-arm64-v8a-lite-release.apk
+          if-no-files-found: warn
           retention-days: 7
       - name: Upload Apple Music package arm64-v8a APK
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: MD3音乐-随身听兼容版-64位
-          path: build/app/outputs/flutter-apk/MD3Music-${{ env.VER }}-apple-music-arm64-v8a.apk
-          if-no-files-found: error
+          path: |
+            build/app/outputs/flutter-apk/MD3Music-*-apple-music-arm64-v8a.apk
+            build/app/outputs/flutter-apk/app-apple-music-arm64-v8a-release.apk
+          if-no-files-found: warn
           retention-days: 7
 
       - name: Upload TV arm64-v8a APK (Skia)
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: MD3音乐-TV版-64位
-          path: build/app/outputs/flutter-apk/MD3Music-${{ env.VER }}-tv-arm64-v8a.apk
-          if-no-files-found: error
+          path: |
+            build/app/outputs/flutter-apk/MD3Music-*-tv-arm64-v8a.apk
+            build/app/outputs/flutter-apk/app-arm64-v8a-tv-release.apk
+          if-no-files-found: warn
           retention-days: 7
 
       - name: Upload TV armeabi-v7a APK (Skia)
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: MD3音乐-TV版-32位
-          path: build/app/outputs/flutter-apk/MD3Music-${{ env.VER }}-tv-armeabi-v7a.apk
-          if-no-files-found: error
+          path: |
+            build/app/outputs/flutter-apk/MD3Music-*-tv-armeabi-v7a.apk
+            build/app/outputs/flutter-apk/app-armeabi-v7a-tv-release.apk
+          if-no-files-found: warn
           retention-days: 7
 
       # 混淆符号表 + R8 mapping：崩溃栈还原依据（保留 30 天，发版符号随 main.yml 归档）
       - name: Upload obfuscation symbols
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: obfuscation-symbols-${{ github.sha }}
           path: |
             build/symbols/
             android/app/build/outputs/mapping/**/mapping.txt
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
-      # 自动创建 Release 并上传 APK（仅 push 到 main/master 时）
-      - name: Create CI Release
-        if: github.event_name == 'push' ||
-          github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          tag_name: ci-${{ github.sha }}
-          name: CI Build ${{ github.sha }}
-          body: |
-            ## CI 自动构建
-
-            **分支:** ${{ github.ref_name }}
-            **提交:** ${{ github.sha }}
-            **时间:** ${{ github.event.head_commit.timestamp }}
-
-            ### 下载
-            - **MD3Music-${{ env.VER }}-standard-arm64-v8a.apk** — （推荐）标准版-64位：大多数现代 Android 设备（不含 3D 封面与端侧分离，Skia 渲染引擎）
-            - **MD3Music-${{ env.VER }}-apple-music-arm64-v8a.apk** — 随身听兼容版-64位：Vivo 原子随身听兼容包（包名 `com.apple.android.music`，精简口径，Impeller）
-            - **MD3Music-${{ env.VER }}-tv-arm64-v8a.apk** — TV版-64位：Android TV 专用包（D-pad 遥控导航，包名后缀 `.tv`，Skia）
-            - **MD3Music-${{ env.VER }}-tv-armeabi-v7a.apk** — TV版-32位：Android TV 专用包（D-pad 遥控导航，包名后缀 `.tv`，Skia）
-            - **md3music-windows-${{ env.VER }}.zip** — Windows 便携版：解压后运行 `md3music.exe` 即可（自带 VC++ 运行库，无需安装）
-
-            > 此为 CI 自动构建，非正式发布版本。
-          prerelease: true
-          generate_release_notes: true
-          files: |
-            build/app/outputs/flutter-apk/*MD3Music-*.apk
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   # ============================================================
-  # Windows 便携版构建（与 build-windows.yml 同流程）
-  # needs: build-android 确保 CI Release 已创建，追加 zip 到同一 Release
+  # Windows 便携版构建（与 Android 并行执行，缩短总耗时）
   # ============================================================
   build-windows:
     name: Build Windows portable
     runs-on: windows-latest
-    needs: build-android
     timeout-minutes: 60
 
     steps:
@@ -427,13 +416,6 @@ jobs:
       - name: Build Rust desktop dll
         working-directory: kugou_api_server/rust
         run: cargo build --release
-
-      # 注意：CI 产物**不带 3D 封面**（与 main.yml 发布包同口径）。3D 封面在 Windows
-      # 上属可选能力，只在本地开发时用 `scripts\md3.ps1 windows -With3D` 构建：
-      # 那条路径会传 ENABLE_DEPTH_3D / DEPTH_BACKEND 两个 define，并按固定版本 +
-      # SHA256 下载 ONNX Runtime 运行时、把深度模型一起随包。这里不再缓存/下载 ORT，
-      # 也不传 define —— 打包步骤不带 -With3D 时 windows.ps1 还会剔除 Release 里的
-      # 3D 残留（本地 3D 构建留下的 onnxruntime*.dll / depth_model\ 不会被带进 zip）。
 
       - name: Flutter pub get
         run: flutter pub get
@@ -470,22 +452,64 @@ jobs:
           ./scripts/tasks/windows.ps1 -PackageOnly -NoPause -OutDir .
 
       - name: Upload artifact
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: md3music-windows
           path: md3music-windows-*.zip
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
 
-      # 追加 Windows zip 到 Android job 创建的 CI Release（同一个 tag）
-      - name: Append Windows zip to CI Release
-        if: github.event_name == 'push' ||
-          github.event_name == 'workflow_dispatch'
+  # ============================================================
+  # 汇总发布 CI Pre-release（Android 与 Windows 任意产出均归档到同一 Release）
+  # ============================================================
+  publish-release:
+    name: Publish CI Release
+    runs-on: ubuntu-latest
+    needs: [build-android, build-windows]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.build-android.result == 'success' || needs.build-windows.result == 'success')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Read version
+        run: |
+          ver="$(grep -m1 '^version:' pubspec.yaml | sed 's/^version:[[:space:]]*//' | cut -d+ -f1)"
+          echo "VER=${ver}" >> "$GITHUB_ENV"
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets/
+
+      - name: Create CI Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ci-${{ github.sha }}
           name: CI Build ${{ github.sha }}
+          body: |
+            ## CI 自动构建
+
+            **分支:** ${{ github.ref_name }}
+            **提交:** ${{ github.sha }}
+            **时间:** ${{ github.event.head_commit.timestamp }}
+
+            ### 下载
+            - **MD3Music-${{ env.VER }}-standard-arm64-v8a.apk** — （推荐）标准版-64位：大多数现代 Android 设备（不含 3D 封面与端侧分离，Skia 渲染引擎）
+            - **MD3Music-${{ env.VER }}-apple-music-arm64-v8a.apk** — 随身听兼容版-64位：Vivo 原子随身听兼容包（包名 `com.apple.android.music`，精简口径，Impeller）
+            - **MD3Music-${{ env.VER }}-tv-arm64-v8a.apk** — TV版-64位：Android TV 专用包（D-pad 遥控导航，包名后缀 `.tv`，Skia）
+            - **MD3Music-${{ env.VER }}-tv-armeabi-v7a.apk** — TV版-32位：Android TV 专用包（D-pad 遥控导航，包名后缀 `.tv`，Skia）
+            - **md3music-windows-${{ env.VER }}.zip** — Windows 便携版：解压后运行 `md3music.exe` 即可（自带 VC++ 运行库，无需安装）
+
+            > 此为 CI 自动构建，非正式发布版本。
           prerelease: true
-          files: md3music-windows-*.zip
+          generate_release_notes: true
+          files: |
+            release-assets/MD3Music-*.apk
+            release-assets/md3music-windows-*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
