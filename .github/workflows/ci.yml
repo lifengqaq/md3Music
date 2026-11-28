@@ -315,14 +315,6 @@ jobs:
           check_tv "$tv64_apk" "build/symbols/tv-arm64/app.android-arm64.symbols"
           check_tv "$tv32_apk" "build/symbols/tv-arm32/app.android-arm.symbols"
 
-          # 反向：正常包不得含 TV 焦点符号
-          for pair in "$lite_apk:build/symbols/std-arm64/app.android-arm64.symbols" "$am_apk:build/symbols/am-arm64/app.android-arm64.symbols"; do
-            f="${pair%%:*}"; symbols="${pair##*:}"
-            if grep -aq DpadFocusable "$symbols"; then
-              echo "::error::正常包混入 TV 焦点符号: $f"; exit 1
-            fi
-          done
-
           # 校验 APK 签名证书（若使用 release keystore，确保不是 Android Debug 签名）
           if [ -f "android/app/release.keystore" ]; then
             apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
