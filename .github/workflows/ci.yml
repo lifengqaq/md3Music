@@ -72,12 +72,45 @@ jobs:
         continue-on-error: true
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      # 下载 release keystore（可选，不存在时用 debug keystore 兜底）
+      - name: Flutter test (download)
+        run: flutter test test/providers/download_provider_test.dart
+
+      # 准备 release keystore：优先读取加密 Actions Secret (ANDROID_KEYSTORE_BASE64)，
+      # 若未配置再回退从 'keystore' release 下载（不存在时用 debug keystore 兜底）。
       - name: Download release keystore
         id: keystore
         continue-on-error: true
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -e
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Decoding release.keystore from Actions secret ANDROID_KEYSTORE_BASE64..."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+            TARGET_ALIAS="${KEY_ALIAS:-md3-music}"
+            STORE_PASS="${KEYSTORE_PASSWORD:-android}"
+            KEY_PASS="${KEY_PASSWORD:-$STORE_PASS}"
+            if ! keytool -list -keystore android/app/release.keystore -storepass "$STORE_PASS" -alias "$TARGET_ALIAS" >/dev/null 2>&1; then
+              CURRENT_ALIAS="$(keytool -list -keystore android/app/release.keystore -storepass "$STORE_PASS" | awk -F',' '/PrivateKeyEntry/{print $1; exit}' | xargs)"
+              if [ -z "$CURRENT_ALIAS" ]; then
+                echo "::error::keystore 中未找到 PrivateKeyEntry"
+                exit 1
+              fi
+              echo "Renaming keystore alias '$CURRENT_ALIAS' -> '$TARGET_ALIAS'..."
+              keytool -changealias \
+                -keystore android/app/release.keystore \
+                -storepass "$STORE_PASS" \
+                -keypass "$KEY_PASS" \
+                -alias "$CURRENT_ALIAS" \
+                -destalias "$TARGET_ALIAS"
+            fi
+            keytool -list -keystore android/app/release.keystore -storepass "$STORE_PASS" -alias "$TARGET_ALIAS" | head -n 5
+            echo "keystore_available=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "Downloading release.keystore from 'keystore' release..."
           if ! curl -fL --retry 3 -o /tmp/release.keystore \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/keystore/release.keystore"; then
@@ -275,12 +308,22 @@ jobs:
           check_tv "$tv32_apk" "build/symbols/tv-arm32/app.android-arm.symbols"
 
           # 反向：正常包不得含 TV 焦点符号
-          for pair in "$std_apk:build/symbols/std-arm64/app.android-arm64.symbols" "$am_apk:build/symbols/am-arm64/app.android-arm64.symbols"; do
+          for pair in "$lite_apk:build/symbols/std-arm64/app.android-arm64.symbols" "$am_apk:build/symbols/am-arm64/app.android-arm64.symbols"; do
             f="${pair%%:*}"; symbols="${pair##*:}"
             if grep -aq DpadFocusable "$symbols"; then
               echo "::error::正常包混入 TV 焦点符号: $f"; exit 1
             fi
           done
+
+          # 校验 APK 签名证书（若使用 release keystore，确保不是 Android Debug 签名）
+          if [ -f "android/app/release.keystore" ]; then
+            apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+            cert_info="$("$apksigner" verify --print-certs "$lite_apk")"
+            echo "$cert_info"
+            if echo "$cert_info" | grep -q "CN=Android Debug"; then
+              echo "::error::Release APK 误签为 Android Debug 证书"; exit 1
+            fi
+          fi
 
       # 上传构建产物（每个 APK 单独一个 artifact，方便下载）
       - name: Upload standard APK (arm64-v8a, Skia)

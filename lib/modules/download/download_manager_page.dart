@@ -712,14 +712,23 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                       title: const Text('更改下载目录'),
                       subtitle: const Text('选择可写入的本地文件夹用于保存后续下载'),
                       onTap: () async {
-                        // Android 系统 SAF 返回 content:// tree URI 无法直接 dart:io 写入，
-                        // 故 Android 端直接使用内置真实文件系统目录选择器；桌面端走系统目录选择器。
-                        final picked = (!kIsWeb && Platform.isAndroid)
-                            ? await showTvFolderPickerSheet(
-                                pageContext,
-                                title: '选择歌曲下载目录',
-                              )
-                            : await FolderPickerService.pickFolder();
+                        // TV 走内置遥控目录选择器（受 kTvBuild 门控，非 TV 包树摇剔除）；
+                        // Android 手机走纯 material_ui 文件系统目录选择器（避免 SAF content:// 无法直写）；
+                        // 桌面端走系统目录选择器。
+                        final String? picked;
+                        if (kTvBuild) {
+                          picked = await pickFolderTv(
+                            pageContext,
+                            title: '选择歌曲下载目录',
+                          );
+                        } else if (!kIsWeb && Platform.isAndroid) {
+                          picked = await _showAndroidDirectoryPickerSheet(
+                            pageContext,
+                            initialPath: dp.downloadDirectoryPath,
+                          );
+                        } else {
+                          picked = await FolderPickerService.pickFolder();
+                        }
                         if (picked == null) return;
                         if (FolderPickerService.isTreeUri(picked)) {
                           showToast('当前目录为系统授权 URI，请选择可直接写入的本地文件夹', long: true);
@@ -1121,6 +1130,196 @@ class _MetaPill extends StatelessWidget {
           color: foreground,
           fontWeight: FontWeight.w600,
           fontSize: 10,
+        ),
+      ),
+    );
+  }
+}
+
+/// Android 手机端纯 `material_ui` 本地目录选择弹层（不引用 DpadFocusable，
+/// 确保非 TV 包树摇零 TV 符号，同时返回可直接 `dart:io` 写入的真实路径）。
+Future<String?> _showAndroidDirectoryPickerSheet(
+  BuildContext context, {
+  String? initialPath,
+}) {
+  return showM3EModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+    builder: (sheetCtx) => _AndroidDirectoryPickerSheet(
+      initialPath: initialPath,
+    ),
+  );
+}
+
+class _AndroidDirectoryPickerSheet extends StatefulWidget {
+  const _AndroidDirectoryPickerSheet({this.initialPath});
+
+  final String? initialPath;
+
+  @override
+  State<_AndroidDirectoryPickerSheet> createState() =>
+      _AndroidDirectoryPickerSheetState();
+}
+
+class _AndroidDirectoryPickerSheetState
+    extends State<_AndroidDirectoryPickerSheet> {
+  late String _currentPath;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialPath?.trim() ?? '';
+    if (initial.isNotEmpty && Directory(initial).existsSync()) {
+      _currentPath = initial;
+    } else if (Directory('/storage/emulated/0').existsSync()) {
+      _currentPath = '/storage/emulated/0';
+    } else {
+      _currentPath = '';
+    }
+  }
+
+  List<Directory> _listVolumes() {
+    final volumes = <Directory>[];
+    final internal = Directory('/storage/emulated/0');
+    if (internal.existsSync()) volumes.add(internal);
+    try {
+      for (final entity in Directory('/storage').listSync(followLinks: false)) {
+        final name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        if (name == 'emulated' || name == 'self' || name == 'adb') continue;
+        if (entity is Directory) volumes.add(entity);
+      }
+    } catch (_) {}
+    return volumes;
+  }
+
+  List<Directory> _listSubDirs(Directory dir) {
+    try {
+      return dir
+          .listSync(followLinks: false)
+          .whereType<Directory>()
+          .where((d) {
+            final segs = d.uri.pathSegments.where((s) => s.isNotEmpty);
+            return segs.isNotEmpty && !segs.last.startsWith('.');
+          })
+          .toList()
+        ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
+    } catch (_) {
+      return const <Directory>[];
+    }
+  }
+
+  String _baseName(String path) {
+    final segs = path.split('/').where((s) => s.isNotEmpty).toList();
+    return segs.isEmpty ? path : segs.last;
+  }
+
+  void _goUp() {
+    if (_currentPath.isEmpty) return;
+    if (_currentPath == '/storage/emulated/0') {
+      setState(() => _currentPath = '');
+      return;
+    }
+    final parent = Directory(_currentPath).parent.path;
+    setState(() => _currentPath = parent == '/storage' ? '' : parent);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final atRoot = _currentPath.isEmpty;
+    final entries = atRoot ? _listVolumes() : _listSubDirs(Directory(_currentPath));
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.none,
+          AppSpacing.lg,
+          AppSpacing.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '选择歌曲下载目录',
+              style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const Gap(AppSpacing.xs),
+            Text(
+              atRoot ? '请选择存储位置' : _currentPath,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+            const Gap(AppSpacing.md),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  onPressed: atRoot ? null : _goUp,
+                  icon: const Icon(Icons.arrow_upward, size: 18),
+                  label: const Text('上一级'),
+                ),
+                const Gap(AppSpacing.sm),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: atRoot
+                        ? null
+                        : () => Navigator.pop(context, _currentPath),
+                    icon: const Icon(Icons.check, size: 18),
+                    label: const Text('选择当前文件夹'),
+                  ),
+                ),
+              ],
+            ),
+            const Gap(AppSpacing.md),
+            if (entries.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
+                child: Center(
+                  child: Text(
+                    atRoot ? '未找到可用存储' : '没有子文件夹',
+                    style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.45,
+                ),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final dir = entries[index];
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        atRoot
+                            ? Icons.sd_storage_outlined
+                            : Icons.folder_outlined,
+                      ),
+                      title: Text(
+                        _baseName(dir.path),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        dir.path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => setState(() => _currentPath = dir.path),
+                    );
+                  },
+                ),
+              ),
+          ],
         ),
       ),
     );
